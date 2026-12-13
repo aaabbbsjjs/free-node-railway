@@ -2,6 +2,7 @@
 // Zero-dependency Node app:
 //   GET /     -> "ok"
 //   GET /sub  -> base64 subscription (two vless:// links, Chinese remarks)
+//   GET /clash -> Clash Meta YAML (two VLESS WS+TLS proxies)
 //   WS  /ws   -> VLESS over WebSocket (TCP only)
 // Config (uuid + node domains) lives in config.json. NOTE: this repo is
 // public, so the UUID is public too — anyone can use the nodes.
@@ -29,6 +30,46 @@ function subscription() {
     return `vless://${UUID}@${n.domain}:443?${params.toString()}#${encodeURIComponent(n.name)}`;
   });
   return Buffer.from(links.join('\n'), 'utf8').toString('base64');
+}
+
+function yamlStr(s) {
+  return JSON.stringify(String(s));
+}
+
+function clashConfig() {
+  const names = config.nodes.map((n) => n.name);
+  const proxies = config.nodes.map((n) => [
+    `  - name: ${yamlStr(n.name)}`,
+    '    type: vless',
+    `    server: ${yamlStr(n.domain)}`,
+    '    port: 443',
+    `    uuid: ${yamlStr(UUID)}`,
+    '    network: ws',
+    '    tls: true',
+    '    udp: false',
+    `    servername: ${yamlStr(n.domain)}`,
+    '    ws-opts:',
+    '      path: /ws',
+    '      headers:',
+    `        Host: ${yamlStr(n.domain)}`,
+  ].join('\n')).join('\n');
+  return [
+    'mixed-port: 7890',
+    'allow-lan: false',
+    'mode: rule',
+    'log-level: info',
+    'ipv6: false',
+    'proxies:',
+    proxies,
+    'proxy-groups:',
+    '  - name: PROXY',
+    '    type: select',
+    '    proxies:',
+    ...names.map((name) => `      - ${yamlStr(name)}`),
+    'rules:',
+    '  - MATCH,PROXY',
+    '',
+  ].join('\n');
 }
 
 // ---------- minimal WebSocket (RFC 6455) ----------
@@ -183,6 +224,9 @@ const server = http.createServer((req, res) => {
   } else if (url.pathname === '/sub') {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end(subscription());
+  } else if (url.pathname === '/clash') {
+    res.writeHead(200, { 'Content-Type': 'text/yaml; charset=utf-8' });
+    res.end(clashConfig());
   } else {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('not found');
